@@ -1,8 +1,15 @@
+import search
+
 from board import Board
-from search import negamax
+from search import find_best_move
 
 
 board = Board()
 
-print("Depth 1:", negamax(board, 1))
-print("Depth 2:", negamax(board, 2))
+search.nodes = 0
+
+best_move, best_score = find_best_move(board, 4)
+
+print("Best move:", best_move)
+print("Best score:", best_score)
+print("Nodes searched:", search.nodes)
