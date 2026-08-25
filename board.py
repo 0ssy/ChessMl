@@ -1,5 +1,6 @@
 import chess
 
+
 class Board:
     def __init__(self):
         self._board = chess.Board()  # code interacts with board, not with python-chess
