@@ -33,5 +33,14 @@ class Board:
     def piece_map(self):
         return self._board.piece_map()
 
+    def piece_at(self, square):
+        return self._board.piece_at(square)
+
+    def is_capture(self, move):
+        return self._board.is_capture(move)
+
+    def is_en_passant(self, move):
+        return self._board.is_en_passant(move)
+
     def fen(self):
         return self._board.fen()
