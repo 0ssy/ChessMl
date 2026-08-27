@@ -2,7 +2,8 @@ import chess
 from dataclasses import dataclass
 from time import monotonic
 
-from eval import PIECE_VALUES, evaluate
+import eval as classical_eval
+from eval import PIECE_VALUES
 
 MATE_SCORE = 1_000_000
 EXACT = 0
@@ -27,6 +28,7 @@ nodes = 0
 transposition_table = {}
 _time_limit = None
 _search_start = None
+evaluation_fn = classical_eval.evaluate
 
 
 def reset_search_state(clear_tt=False):
@@ -34,6 +36,16 @@ def reset_search_state(clear_tt=False):
     nodes = 0
     if clear_tt:
         transposition_table.clear()
+
+
+def set_evaluator(func):
+    global evaluation_fn
+    evaluation_fn = func
+
+
+def reset_evaluator():
+    global evaluation_fn
+    evaluation_fn = classical_eval.evaluate
 
 
 def move_order_score(board, move):
@@ -109,7 +121,7 @@ def quiescence(board, alpha, beta):
     if board.is_game_over():
         return _terminal_score(board)
 
-    stand_pat = evaluate(board) * (1 if board.turn == chess.WHITE else -1)
+    stand_pat = evaluation_fn(board) * (1 if board.turn == chess.WHITE else -1)
     if stand_pat >= beta:
         return stand_pat
     if stand_pat > alpha:
