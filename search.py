@@ -1,9 +1,39 @@
 import chess
+from dataclasses import dataclass
+from time import monotonic
 
 from eval import PIECE_VALUES, evaluate
 
-# global variable to count the number of nodes visited
+MATE_SCORE = 1_000_000
+EXACT = 0
+LOWERBOUND = 1
+UPPERBOUND = 2
+
+
+@dataclass
+class TTEntry:
+    depth: int
+    score: int
+    flag: int
+    best_move: chess.Move | None
+
+
+class SearchTimeout(Exception):
+    pass
+
+
+# global counters and state
 nodes = 0
+transposition_table = {}
+_time_limit = None
+_search_start = None
+
+
+def reset_search_state(clear_tt=False):
+    global nodes
+    nodes = 0
+    if clear_tt:
+        transposition_table.clear()
 
 
 def move_order_score(board, move):
@@ -27,28 +57,128 @@ def move_order_score(board, move):
     return 10 * victim_value - attacker_value
 
 
+def _configure_search_timer(time_limit_seconds):
+    global _time_limit
+    global _search_start
+    _time_limit = time_limit_seconds
+    _search_start = monotonic()
+
+
+def _clear_search_timer():
+    global _time_limit
+    global _search_start
+    _time_limit = None
+    _search_start = None
+
+
+def _check_time_limit():
+    if _time_limit is None or _search_start is None:
+        return
+    if monotonic() - _search_start >= _time_limit:
+        raise SearchTimeout("Search exceeded the configured time limit.")
+
+
+def _terminal_score(board):
+    if board.is_checkmate():
+        return -MATE_SCORE
+    return 0
+
+
+def _ordered_moves(board, preferred_move=None, captures_only=False):
+    moves = list(board.legal_moves())
+
+    if captures_only:
+        moves = [move for move in moves if board.is_capture(move)]
+
+    moves.sort(key=lambda move: move_order_score(board, move), reverse=True)
+
+    if preferred_move is not None:
+        for index, move in enumerate(moves):
+            if move == preferred_move:
+                moves.insert(0, moves.pop(index))
+                break
+
+    return moves
+
+
+def quiescence(board, alpha, beta):
+    global nodes
+    nodes += 1
+    _check_time_limit()
+
+    if board.is_game_over():
+        return _terminal_score(board)
+
+    stand_pat = evaluate(board) * (1 if board.turn == chess.WHITE else -1)
+    if stand_pat >= beta:
+        return stand_pat
+    if stand_pat > alpha:
+        alpha = stand_pat
+
+    for move in _ordered_moves(board, captures_only=True):
+        board.push(move)
+        score = -quiescence(board, -beta, -alpha)
+        board.pop()
+
+        if score >= beta:
+            return score
+        if score > alpha:
+            alpha = score
+
+    return alpha
+
+
 def negamax(board, depth, alpha, beta):
     global nodes
     nodes += 1
-    if depth == 0 or board.is_game_over():
-        return evaluate(board) * (1 if board.turn == chess.WHITE else -1)
+    _check_time_limit()
 
-    best = -float("inf")  # initialize the best score to negative infinity
+    if board.is_game_over():
+        return _terminal_score(board)
+    if depth == 0:
+        return quiescence(board, alpha, beta)
 
-    moves = list(board.legal_moves())
-    moves.sort(key=lambda move: move_order_score(board, move), reverse=True)
+    key = board.zobrist_hash()
+    alpha_original = alpha
+    tt_entry = transposition_table.get(key)
+    preferred_move = None
 
-    # loop through the legal moves
-    for move in moves:
-        board.push(move)  # make the move on the board
-        score = -negamax(
-            board, depth - 1, -beta, -alpha
-        )  # recursively call negamax with the new board state and decreased depth
-        board.pop()  # undo the move
-        best = max(best, score)
+    if tt_entry is not None:
+        preferred_move = tt_entry.best_move
+        if tt_entry.depth >= depth:
+            if tt_entry.flag == EXACT:
+                return tt_entry.score
+            if tt_entry.flag == LOWERBOUND:
+                alpha = max(alpha, tt_entry.score)
+            elif tt_entry.flag == UPPERBOUND:
+                beta = min(beta, tt_entry.score)
+            if alpha >= beta:
+                return tt_entry.score
+
+    best = -float("inf")
+    best_move = None
+
+    for move in _ordered_moves(board, preferred_move=preferred_move):
+        board.push(move)
+        score = -negamax(board, depth - 1, -beta, -alpha)
+        board.pop()
+
+        if score > best:
+            best = score
+            best_move = move
+
         alpha = max(alpha, best)
         if alpha >= beta:
             break
+
+    if best <= alpha_original:
+        flag = UPPERBOUND
+    elif best >= beta:
+        flag = LOWERBOUND
+    else:
+        flag = EXACT
+
+    transposition_table[key] = TTEntry(depth=depth, score=best, flag=flag, best_move=best_move)
     return best
 
 
@@ -59,10 +189,12 @@ def find_best_move(board, depth):
     alpha = -float("inf")
     beta = float("inf")
 
-    moves = list(board.legal_moves())
-    moves.sort(key=lambda move: move_order_score(board, move), reverse=True)
+    preferred_move = None
+    root_entry = transposition_table.get(board.zobrist_hash())
+    if root_entry is not None:
+        preferred_move = root_entry.best_move
 
-    for move in moves:
+    for move in _ordered_moves(board, preferred_move=preferred_move):
         board.push(move)
         score = -negamax(board, depth - 1, -beta, -alpha)
 
@@ -74,3 +206,26 @@ def find_best_move(board, depth):
         if alpha >= beta:
             break
     return best_move, best_score
+
+
+def iterative_deepening(board, max_depth, time_limit_seconds=None):
+    reset_search_state(clear_tt=False)
+
+    best_move = None
+    best_score = -float("inf")
+    completed_depth = 0
+
+    _configure_search_timer(time_limit_seconds)
+    try:
+        for depth in range(1, max_depth + 1):
+            move, score = find_best_move(board, depth)
+            if move is not None:
+                best_move = move
+                best_score = score
+            completed_depth = depth
+    except SearchTimeout:
+        pass
+    finally:
+        _clear_search_timer()
+
+    return best_move, best_score, completed_depth

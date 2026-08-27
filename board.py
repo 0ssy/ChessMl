@@ -1,4 +1,5 @@
 import chess
+import chess.polyglot
 
 
 class Board:
@@ -41,6 +42,9 @@ class Board:
 
     def is_en_passant(self, move):
         return self._board.is_en_passant(move)
+
+    def zobrist_hash(self):
+        return chess.polyglot.zobrist_hash(self._board)
 
     def fen(self):
         return self._board.fen()
